@@ -1,0 +1,23 @@
+configuration:
+  betrieb:
+    name: Mode
+    description: schatten = shadow (compute and log only). aktiv = switch the transfer pump.
+  freigabe_default:
+    name: Release without PROPENS
+  write_ww_soll:
+    name: Write Lambda DHW setpoint
+  pv_surplus_kw:
+    name: PV surplus from (kW)
+  pv_window_min:
+    name: PV averaging window (min)
+  tick_s:
+    name: Cycle (s)
+  min_write_interval_s:
+    name: Minimum interval between switching commands (s)
+  entities:
+    name: Entities
+  params:
+    name: Thresholds
+    description: Only values that differ from the specification.
+  log_level:
+    name: Log level

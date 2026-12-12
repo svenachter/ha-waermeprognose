@@ -1,0 +1,113 @@
+name: Wärmezentrale
+version: "0.1.0"
+slug: waermezentrale
+description: Umschichtung BHKW-Speicher → WP-Speicher (Modus WW/HZ) im 30-s-Takt;
+  zuerst im Schattenbetrieb. Später auch BHKW-Ansteuerung (BR18).
+url: https://github.com/svenachter/ha-waermeprognose
+arch:
+- amd64
+- aarch64
+init: false
+startup: application
+boot: auto
+homeassistant_api: true
+options:
+  betrieb: schatten
+  freigabe_default: WW + HZ
+  write_ww_soll: false
+  pv_surplus_kw: 1.5
+  pv_window_min: 10
+  tick_s: 30
+  min_write_interval_s: 60
+  entities:
+    pump_switch: switch.technikraum_grundfos_gateway_pumpe
+    pump_connected: binary_sensor.technikraum_grundfos_gateway_verbunden
+    pump_flow: sensor.technikraum_grundfos_gateway_forderstrom
+    pump_temp: sensor.technikraum_grundfos_gateway_wassertemperatur
+    pump_mode_select: select.technikraum_grundfos_gateway_regelart_einstellen
+    pump_flow_number: number.technikraum_grundfos_gateway_sollwert_forderstrom
+    bhkw_top: sensor.bhkw_br18_puffer_oben
+    reserve: sensor.puffer_mitte_oben
+    bhkw_running: binary_sensor.bhkw_motor_lauft
+    bhkw_full: binary_sensor.bhkw_leistungsbegrenzung_rucklauf
+    ww_zone: sensor.eu20l_boil1_actual_high_temperature
+    ww_climate: climate.eu20l_boil1_hot_water
+    heizzone: sensor.eu20l_buff1_actual_high_temperature
+    wp_return: sensor.eu20l_hp1_return_line_temperature
+    wp_state: sensor.eu20l_hp1_operating_state
+    wp_error: sensor.eu20l_hp1_error_number
+    hc_targets:
+    - sensor.eu20l_hc1_target_temp_flow_line
+    - sensor.eu20l_hc2_target_temp_flow_line
+    - sensor.eu20l_hc3_target_temp_flow_line
+    pv_surplus: ''
+    grid_power: sensor.e3dc_farm_netzleistung
+    battery_power: sensor.e3dc_farm_batterieleistung
+    pv_power: sensor.e3dc_farm_pv_leistung
+    freigabe: input_select.umschichtung_freigabe
+    bhkw_start_planned: ''
+    kill_switch: ''
+  params: {}
+  log_level: info
+schema:
+  betrieb: list(schatten|aktiv)
+  freigabe_default: list(Aus|Nur WW|WW + HZ|WW + HZ + Verdrängung)
+  write_ww_soll: bool
+  pv_surplus_kw: float(0,30)
+  pv_window_min: float(1,60)
+  tick_s: int(10,120)
+  min_write_interval_s: int(10,600)
+  entities:
+    pump_switch: str?
+    pump_connected: str?
+    pump_flow: str?
+    pump_temp: str?
+    pump_mode_select: str?
+    pump_flow_number: str?
+    bhkw_top: str?
+    reserve: str?
+    bhkw_running: str?
+    bhkw_full: str?
+    ww_zone: str?
+    ww_climate: str?
+    heizzone: str?
+    wp_return: str?
+    wp_state: str?
+    wp_error: str?
+    hc_targets:
+    - str
+    pv_surplus: str?
+    grid_power: str?
+    battery_power: str?
+    pv_power: str?
+    freigabe: str?
+    bhkw_start_planned: str?
+    kill_switch: str?
+  params:
+    ww_bhkw_on: float?
+    ww_bhkw_off: float?
+    ww_start_below: float?
+    ww_done: float?
+    ww_heizzone_stop: float?
+    ww_min_run_min: float?
+    ww_max_run_min: float?
+    ww_min_pause_min: float?
+    hz_offset_k: float?
+    hz_band_k: float?
+    hz_reserve_on: float?
+    hz_reserve_off: float?
+    hz_reserve_off_planned: float?
+    hz_feed_dt_min_k: float?
+    hz_feed_check_min: float?
+    hz_return_start_max: float?
+    hz_return_stop: float?
+    hz_min_run_min: float?
+    hz_min_pause_min: float?
+    b_target_raise_k: float?
+    b_return_stop: float?
+    max_continuous_min: float?
+    forced_pause_min: float?
+    flow_m3h: float?
+    ww_soll_bhkw: float?
+    ww_soll_normal: float?
+  log_level: list(debug|info|warning|error)

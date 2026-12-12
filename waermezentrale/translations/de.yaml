@@ -1,0 +1,31 @@
+configuration:
+  betrieb:
+    name: Betrieb
+    description: >-
+      schatten = rechnet und protokolliert nur, schaltet nichts. aktiv = schaltet die Umschichtpumpe
+      (und optional den WW-Soll der Lambda). Erst nach dem Vergleich im Schattenbetrieb auf aktiv stellen.
+  freigabe_default:
+    name: Freigabe ohne PROPENS
+    description: Gilt, solange es input_select.umschichtung_freigabe nicht gibt.
+  write_ww_soll:
+    name: WW-Soll der Lambda schreiben
+    description: Spezifikation Abschnitt 3. Erst nach dem Versetzen des Lambda-WW-Fühlers einschalten.
+  pv_surplus_kw:
+    name: PV-Überschuss ab (kW)
+    description: Mittel aus Einspeisung + Batterieladung (höchstens PV-Leistung) über das Fenster.
+  pv_window_min:
+    name: Mittelungsfenster PV (min)
+  tick_s:
+    name: Takt (s)
+  min_write_interval_s:
+    name: Mindestabstand zwischen Schaltbefehlen (s)
+  entities:
+    name: Entitäten
+    description: Vorgaben aus der Spezifikation Abschnitt 2.
+  params:
+    name: Schwellen
+    description: >-
+      Nur eintragen, was von der Spezifikation abweichen soll, z. B. hz_offset_k: 2.
+      Schlüssel und Vorgaben siehe Dokumentation.
+  log_level:
+    name: Log-Level

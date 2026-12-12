@@ -7,6 +7,9 @@ nachgelagerten Optimierer. Details: [waermeprognose/DOCS.md](waermeprognose/DOCS
 Außerdem die App **Lade-Assistent**: lernt Fahrverhalten und Standzeiten des E-Autos und meldet
 günstige PV-Ladefenster per Mobile App. Details: [ladeassistent/DOCS.md](ladeassistent/DOCS.md).
 
+Und die App **Wärmezentrale**: Umschichtung BHKW-Speicher → WP-Speicher (Modus WW/HZ), zuerst im
+Schattenbetrieb. Details: [waermezentrale/DOCS.md](waermezentrale/DOCS.md).
+
 ## Installation
 
 1. *Einstellungen → Apps → App-Store* → ⋮ → *Repositories*
