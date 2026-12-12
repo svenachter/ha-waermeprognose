@@ -1,8 +1,8 @@
 name: Wärmezentrale
-version: "0.1.0"
+version: "0.2.0"
 slug: waermezentrale
-description: Umschichtung BHKW-Speicher → WP-Speicher (Modus WW/HZ) im 30-s-Takt;
-  zuerst im Schattenbetrieb. Später auch BHKW-Ansteuerung (BR18).
+description: Umschichtung BHKW-Speicher → WP-Speicher (Modus WW/HZ) und BHKW-Ansteuerung
+  über die BR18 (Modbus mit Handshake); jeweils zuerst im Schattenbetrieb.
 url: https://github.com/svenachter/ha-waermeprognose
 arch:
 - amd64
@@ -48,6 +48,26 @@ options:
     bhkw_start_planned: ''
     kill_switch: ''
   params: {}
+  bhkw:
+    betrieb: schatten
+    host: 192.168.1.115
+    port: 502
+    unit: 10
+    tick_s: 10
+    entities:
+      request: input_boolean.propens_bhkw_anforderung
+      setpoint: input_number.propens_bhkw_sollwert
+      heartbeat: sensor.propens_hems_heartbeat
+      kill_switch: ''
+      min_pause_h: input_number.bhkw_mindestpause
+      automatik: binary_sensor.bhkw_automatikbetrieb
+      bereit: binary_sensor.bhkw_betriebsbereit
+      stoerung: binary_sensor.bhkw_storung
+      neustartverzoegerung: binary_sensor.bhkw_neustartverzogerung_aktiv
+      motor: binary_sensor.bhkw_motor_lauft
+      speicher_voll: binary_sensor.bhkw_leistungsbegrenzung_rucklauf
+      puffer_oben: sensor.bhkw_br18_puffer_oben
+    params: {}
   log_level: info
 schema:
   betrieb: list(schatten|aktiv)
@@ -110,4 +130,31 @@ schema:
     flow_m3h: float?
     ww_soll_bhkw: float?
     ww_soll_normal: float?
+  bhkw:
+    betrieb: list(aus|schatten|aktiv)
+    host: str
+    port: port
+    unit: int(1,247)
+    tick_s: int(2,60)
+    entities:
+      request: str?
+      setpoint: str?
+      heartbeat: str?
+      kill_switch: str?
+      min_pause_h: str?
+      automatik: str?
+      bereit: str?
+      stoerung: str?
+      neustartverzoegerung: str?
+      motor: str?
+      speicher_voll: str?
+      puffer_oben: str?
+    params:
+      notstart_below: float?
+      notstart_until: float?
+      min_run_min: float?
+      min_pause_min: float?
+      heartbeat_max_s: float?
+      setpoint_min: float?
+      setpoint_max: float?
   log_level: list(debug|info|warning|error)

@@ -19,5 +19,8 @@ configuration:
   params:
     name: Thresholds
     description: Only values that differ from the specification.
+  bhkw:
+    name: CHP (BR18)
+    description: aus | schatten (shadow, no Modbus) | aktiv (control word + handshake every second).
   log_level:
     name: Log level

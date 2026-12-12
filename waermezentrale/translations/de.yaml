@@ -27,5 +27,11 @@ configuration:
     description: >-
       Nur eintragen, was von der Spezifikation abweichen soll, z. B. hz_offset_k: 2.
       Schlüssel und Vorgaben siehe Dokumentation.
+  bhkw:
+    name: BHKW (BR18)
+    description: >-
+      betrieb: aus | schatten (entscheidet nur, keine Modbus-Verbindung) | aktiv (Steuerwort und
+      Handshake im Sekundentakt an die BR18; erst nach Umstellung der BR18 auf Modbus-Modus 3).
+      Beim Beenden der App wird LOKAL gesendet (Panelbetrieb).
   log_level:
     name: Log-Level

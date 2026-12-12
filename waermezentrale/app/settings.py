@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from .bhkw import BhkwParams
 from .umschichtung import Params
 
 
@@ -43,6 +44,33 @@ class Entities:
 
 
 @dataclass
+class BhkwEntities:
+    request: str = "input_boolean.propens_bhkw_anforderung"
+    setpoint: str = "input_number.propens_bhkw_sollwert"
+    heartbeat: str = "sensor.propens_hems_heartbeat"
+    kill_switch: str = ""
+    min_pause_h: str = "input_number.bhkw_mindestpause"
+    automatik: str = "binary_sensor.bhkw_automatikbetrieb"
+    bereit: str = "binary_sensor.bhkw_betriebsbereit"
+    stoerung: str = "binary_sensor.bhkw_storung"
+    neustartverzoegerung: str = "binary_sensor.bhkw_neustartverzogerung_aktiv"
+    motor: str = "binary_sensor.bhkw_motor_lauft"
+    speicher_voll: str = "binary_sensor.bhkw_leistungsbegrenzung_rucklauf"
+    puffer_oben: str = "sensor.bhkw_br18_puffer_oben"
+
+
+@dataclass
+class BhkwSettings:
+    betrieb: str = "schatten"            # aus | schatten | aktiv
+    host: str = "192.168.1.115"
+    port: int = 502
+    unit: int = 10
+    tick_s: int = 10                     # Entscheidung; der Handshake läuft im Aktivbetrieb im 1-s-Takt
+    entities: BhkwEntities = field(default_factory=BhkwEntities)
+    params: BhkwParams = field(default_factory=BhkwParams)
+
+
+@dataclass
 class Settings:
     betrieb: str = "schatten"            # schatten | aktiv
     freigabe_default: str = "WW + HZ"    # wenn die Freigabe-Entität fehlt
@@ -53,6 +81,7 @@ class Settings:
     min_write_interval_s: int = 60
     entities: Entities = field(default_factory=Entities)
     params: Params = field(default_factory=Params)
+    bhkw: BhkwSettings = field(default_factory=BhkwSettings)
     log_level: str = "info"
     data_dir: str = "/data"
 
@@ -78,6 +107,14 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
             setattr(s, k, raw[k])
     _merge(s.entities, raw.get("entities"))
     _merge(s.params, raw.get("params"))
+    b = raw.get("bhkw") or {}
+    for k in ("betrieb", "host", "port", "unit", "tick_s"):
+        if b.get(k) not in (None, ""):
+            setattr(s.bhkw, k, b[k])
+    _merge(s.bhkw.entities, b.get("entities"))
+    _merge(s.bhkw.params, b.get("params"))
+    if s.bhkw.betrieb not in ("aus", "schatten", "aktiv"):
+        s.bhkw.betrieb = "schatten"
     s.data_dir = os.environ.get("DATA_DIR", str(path.parent))
     s.tick_s = int(max(10, min(120, s.tick_s)))
     if s.betrieb not in ("schatten", "aktiv"):

@@ -13,13 +13,15 @@ from pathlib import Path
 
 import httpx
 
+from .bhkw import EIN, LOKAL, BhkwDecision, BhkwInputs, BhkwState, control_word, decide
+from .br18 import Br18Link, ModbusTcp
 from .ha import HomeAssistant
 from .settings import Settings
 from .umschichtung import MANUELL, Decision, Inputs, State, step
 
 log = logging.getLogger(__name__)
 UTC = timezone.utc
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 KEEP_DAYS = 60
 
 
@@ -103,6 +105,9 @@ class Service:
         self.last_reason = None
         self.ww_written: float | None = self.store.get("ww_written")
         self.stopping = False
+        self.bst = self._load_bhkw_state()
+        self.link: Br18Link | None = None
+        self.last_bhkw_reason = None
 
     # ------------------------------------------------------------ inputs
     async def _st(self, eid: str):
@@ -250,6 +255,105 @@ class Service:
                      (" · " + ", ".join(writes)) if writes else "")
             self.last_reason = d.reason
 
+    # ------------------------------------------------------------ BHKW
+    def _load_bhkw_state(self) -> BhkwState:
+        d = self.store.get("bhkw_state") or {}
+        st = BhkwState()
+        for k in ("cmd", "last_motor", "notstart"):
+            if k in d:
+                setattr(st, k, d[k])
+        for k in ("motor_since", "motor_stop"):
+            if d.get(k):
+                setattr(st, k, datetime.fromisoformat(d[k]))
+        return st
+
+    async def bhkw_inputs(self, now: datetime) -> tuple[BhkwInputs, dict]:
+        e = self.s.bhkw.entities
+        hb = await self._st(e.heartbeat)
+        age = None
+        if hb and hb.get("last_updated"):
+            age = (now - datetime.fromisoformat(hb["last_updated"].replace("Z", "+00:00"))).total_seconds()
+        req = await self._v(e.request)
+        inp = BhkwInputs(
+            request=onoff(req), setpoint=num(await self._v(e.setpoint)), heartbeat_age_s=age,
+            kill=bool(onoff(await self._v(e.kill_switch))),
+            automatik=onoff(await self._v(e.automatik)), bereit=onoff(await self._v(e.bereit)),
+            stoerung=onoff(await self._v(e.stoerung)),
+            neustartverzoegerung=bool(onoff(await self._v(e.neustartverzoegerung))),
+            motor=onoff(await self._v(e.motor)), speicher_voll=bool(onoff(await self._v(e.speicher_voll))),
+            puffer_oben=num(await self._v(e.puffer_oben)))
+        src = "home_assistant"
+        # Aktivbetrieb: frischere Werte direkt aus der BR18
+        if self.link and self.link.st.connected and self.link.st.status:
+            b = self.link.st.status
+            inp.automatik, inp.bereit, inp.stoerung = b["automatik"], b["bereit"], b["stoerung"]
+            inp.neustartverzoegerung, inp.motor = b["neustartverzoegerung"], b["motor"]
+            inp.speicher_voll, inp.puffer_oben = b["leistungsbegrenzung_ruecklauf"], b["puffer_oben"]
+            src = "br18"
+        mp = num(await self._v(e.min_pause_h))
+        if mp is not None:
+            self.s.bhkw.params.min_pause_min = mp * 60
+        return inp, {"quelle": src}
+
+    async def bhkw_tick(self) -> None:
+        now = datetime.now(UTC)
+        inp, extra = await self.bhkw_inputs(now)
+        aktiv = self.s.bhkw.betrieb == "aktiv"
+        if aktiv and self.link and not self.link.st.connected:
+            d = BhkwDecision(LOKAL, 0.0, "keine Verbindung zur BR18")
+            decide(inp, self.bst, self.s.bhkw.params, now)        # Laufzeiten weiterführen
+            self.bst.cmd = LOKAL
+        else:
+            d = decide(inp, self.bst, self.s.bhkw.params, now)
+        if aktiv and self.link:
+            self.link.set_command(d.cmd, d.setpoint)
+        self.store.put("bhkw_state", state_to_dict(self.bst))
+        word, sp = control_word(d.cmd, d.setpoint)
+        link = self.link.st if self.link else None
+        attrs = {
+            "friendly_name": "Wärmezentrale BHKW", "icon": "mdi:engine", "betrieb": self.s.bhkw.betrieb,
+            "version": VERSION, "befehl": d.cmd, "grund": d.reason, "sollwert_pct": d.setpoint or None,
+            "notstart": d.notstart, "steuerwort": word, "sollwert_x10": sp,
+            "anforderung_propens": inp.request, "sollwert_propens": inp.setpoint,
+            "heartbeat_alter_s": None if inp.heartbeat_age_s is None else round(inp.heartbeat_age_s),
+            "motor": inp.motor, "automatik": inp.automatik, "stoerung": inp.stoerung,
+            "puffer_oben": inp.puffer_oben, "speicher_voll": inp.speicher_voll,
+            "mindestpause_min": self.s.bhkw.params.min_pause_min, **d.info, **extra,
+        }
+        if link:
+            attrs.update({"br18_verbunden": link.connected, "handshake": link.handshake,
+                          "handshake_alter_s": link.handshake_age_s, "fehler": link.errors,
+                          "letzter_fehler": link.last_error,
+                          "bus_aktiv": link.status.get("bus_aktiv"),
+                          "stoerung_95": link.status.get("stoerung_95"),
+                          "anforderung_br18": link.status.get("anforderung")})
+        await self.ha.set_state("sensor.waermezentrale_bhkw", d.cmd, attrs)
+        if d.reason != self.last_bhkw_reason:
+            log.info("[bhkw %s] %s · %s%s", self.s.bhkw.betrieb, d.cmd.upper(), d.reason,
+                     f" · {d.setpoint:g} %" if d.cmd == EIN else "")
+            self.last_bhkw_reason = d.reason
+
+    async def bhkw_loop(self, stop: asyncio.Event) -> None:
+        b = self.s.bhkw
+        if b.betrieb == "aus":
+            return
+        if b.betrieb == "aktiv":
+            self.link = Br18Link(ModbusTcp(b.host, b.port, b.unit))
+            asyncio.create_task(self.link.run())
+            log.warning("BHKW-Aktivbetrieb: Steuerwort + Handshake an %s:%s (Einheit %s)", b.host, b.port, b.unit)
+        while not stop.is_set():
+            try:
+                await self.bhkw_tick()
+            except Exception:
+                log.exception("BHKW-Schritt fehlgeschlagen")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=b.tick_s)
+            except asyncio.TimeoutError:
+                pass
+        if self.link:
+            await self.link.stop()
+            log.info("BHKW: beim Beenden auf LOKAL (Panelbetrieb) gestellt")
+
     async def shutdown(self) -> None:
         """Aktivbetrieb: beim Beenden Pumpe stoppen und WW-Soll auf 52 °C (Spezifikation §3/§8)."""
         if self.s.betrieb != "aktiv" or self.stopping:
@@ -266,8 +370,8 @@ class Service:
             log.warning("Rückfallstellung nicht geschrieben: %s", ex)
 
     async def run(self) -> None:
-        log.info("Wärmezentrale %s startet im Betrieb %s (WW-Soll schreiben: %s)", VERSION,
-                 self.s.betrieb.upper(), "ja" if self.s.write_ww_soll else "nein")
+        log.info("Wärmezentrale %s startet: Umschichtung %s (WW-Soll schreiben: %s), BHKW %s", VERSION,
+                 self.s.betrieb.upper(), "ja" if self.s.write_ww_soll else "nein", self.s.bhkw.betrieb.upper())
         loop = asyncio.get_running_loop()
         stop = asyncio.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -275,6 +379,7 @@ class Service:
                 loop.add_signal_handler(sig, stop.set)
             except NotImplementedError:
                 pass
+        bhkw_task = asyncio.create_task(self.bhkw_loop(stop))
         while not stop.is_set():
             try:
                 await self.tick()
@@ -284,4 +389,5 @@ class Service:
                 await asyncio.wait_for(stop.wait(), timeout=self.s.tick_s)
             except asyncio.TimeoutError:
                 pass
+        await bhkw_task
         await self.shutdown()
