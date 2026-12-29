@@ -14,6 +14,7 @@ import numpy as np
 from . import dhw as dhw_mod
 from . import extras
 from . import planview
+from . import pv_intraday
 from .aggregate import aggregate_hourly
 from .calibration import fit_flow_offset, fit_heat_model
 from .ha import HomeAssistant
@@ -23,7 +24,7 @@ from .store import Store
 from .weather import OpenMeteo, WeatherSeries
 
 log = logging.getLogger(__name__)
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 CALIBRATED_FIELDS = ("q_base_kw", "q_slope_kw_per_k", "knee_slope_kw_per_k",
                      "solar_gain_kw_per_wm2", "uncertainty", "flow_offset_hp")
 BIAS_DECAY_H = 6.0
@@ -67,6 +68,7 @@ class ForecastService:
         self.household = extras.HouseholdProfile()
         self._household_date = None
         self.pv_status: dict = {"enabled": settings.pv.enabled}
+        self._pv_raw: np.ndarray | None = None
         self.result: dict | None = None
         self.last_run: datetime | None = None
         self.last_error: str | None = None
@@ -170,11 +172,44 @@ class ForecastService:
             kw, lo, hi = extras.pv_for_slots(pv, ftimes)
             self.pv_status = {"enabled": True, "ok": True, "points": len(pv),
                               "covered_slots": int(np.isfinite(kw).sum()), "slots": n}
+            self._pv_raw = kw.copy()
+            corr = await self._pv_intraday()
+            if corr is not None:
+                self.pv_status["intraday"] = corr.as_dict()
+                if corr.active:
+                    today = datetime.now(self.tz).date()
+                    sel = np.array([t.astimezone(self.tz).date() == today for t in ftimes], bool)
+                    kw, lo, hi = (np.where(sel, a * corr.factor, a) for a in (kw, lo, hi))
             return kw, lo, hi
         except Exception as ex:  # noqa: BLE001
             log.warning("PV-Prognose nicht abrufbar: %s", ex)
             self.pv_status = {"enabled": True, "ok": False, "error": str(ex)}
             return np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+
+    async def _pv_intraday(self) -> pv_intraday.Correction | None:
+        """Correction factor from the completed hours of today: measured PV vs. the forecast
+        (uncorrected, issued at least 1 h before the hour). None = off or no data."""
+        ps = self.s.pv
+        if not ps.intraday:
+            return None
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        midnight = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = midnight.astimezone(timezone.utc)
+        if now <= start:
+            return None
+        try:
+            st = await self.ha.statistics([self.s.entities.pv_power], start, now, period="hour",
+                                          types=("mean",))
+        except Exception as ex:  # noqa: BLE001
+            log.info("PV-Nachführung: Messwerte nicht abrufbar (%s)", ex)
+            return None
+        meas = {int(r["start"].timestamp()) if isinstance(r["start"], datetime) else int(r["start"]):
+                r["mean"] / 1000.0 for r in st.get(self.s.entities.pv_power, []) if r.get("mean") is not None}
+        fc = self.store.pv_raw_for(start, now)
+        hours = sorted(set(meas) & set(fc))
+        return pv_intraday.correction([fc[h] for h in hours], [meas[h] for h in hours],
+                                      alpha=ps.intraday_alpha, cap=ps.intraday_cap,
+                                      min_forecast_kwh=ps.intraday_min_kwh)
 
     # ---------------------------------------------------------------- forecast
     async def _weather_now(self, past_h: int) -> WeatherSeries:
@@ -315,8 +350,10 @@ class ForecastService:
             rows.append(row)
 
         hourly = self._hourly(ftimes, out)
+        raw = self._raw_pv_hourly(ftimes)
         self.store.save_forecast(now, [(h["start"], h["q_heat_kwh"], h["q_dhw_kwh"], h["p_el_kwh"],
-                                        h["pv_kwh"], h["hh_kwh"]) for h in hourly])
+                                        h["pv_kwh"], h["hh_kwh"], raw.get(h["start"], h["pv_kwh"]))
+                                       for h in hourly])
         return {
             "created_at": now.astimezone(self.tz).isoformat(),
             "model_version": VERSION,
@@ -333,6 +370,16 @@ class ForecastService:
             "series": rows,
             "summary": self._summary(ftimes, out),
         }
+
+    def _raw_pv_hourly(self, ftimes) -> dict:
+        """Hourly kWh of the PV forecast before the intraday correction."""
+        raw = self._pv_raw
+        if raw is None or len(raw) != len(ftimes):
+            return {}
+        buckets: dict[datetime, list[int]] = {}
+        for k, t in enumerate(ftimes):
+            buckets.setdefault(t.replace(minute=0), []).append(k)
+        return {h: _sum_or_none(raw[idx]) for h, idx in buckets.items()}
 
     def _hourly(self, ftimes, out) -> list[dict]:
         buckets: dict[datetime, list[int]] = {}
@@ -417,7 +464,9 @@ class ForecastService:
         await self.ha.set_state("sensor.waermeprognose_zeitreihe", res["created_at"], {
             "friendly_name": "Wärmeprognose Zeitreihe", "icon": "mdi:table-clock",
             "device_class": "timestamp", "resolution": "60min",
-            "forecast": compact_hourly(res["series"], hours=48)})
+            "forecast": compact_hourly(res["series"], hours=48),
+            # HEMS reads this and does not correct the PV a second time
+            "pv_intraday": (res.get("pv") or {}).get("intraday")})
         await self._publish_status()
 
     async def _publish_compare(self, cmp: dict):

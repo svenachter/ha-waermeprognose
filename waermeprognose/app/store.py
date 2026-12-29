@@ -24,23 +24,24 @@ class Store:
                 CREATE TABLE IF NOT EXISTS params (created INTEGER PRIMARY KEY, data TEXT, info TEXT);
             """)
             cols = {r[1] for r in self.db.execute("PRAGMA table_info(fc_hourly)")}
-            for col in ("pv", "hh"):          # added in 0.3.0
+            for col in ("pv", "hh", "pv_raw"):    # pv, hh added in 0.3.0, pv_raw in 0.5.0
                 if col not in cols:
                     self.db.execute(f"ALTER TABLE fc_hourly ADD COLUMN {col} REAL")
             self.db.commit()
 
     def save_forecast(self, issued: datetime, hourly: list[tuple]):
-        """hourly: (hour start, q_heat kWh, q_dhw kWh, p_el kWh, pv kWh | None, household kWh | None)"""
+        """hourly: (hour start, q_heat kWh, q_dhw kWh, p_el kWh, pv kWh | None, household kWh | None,
+        pv before the intraday correction kWh | None)"""
         ts = int(issued.timestamp())
         rows = []
         for h in hourly:
             t, qh, qd, pe, *rest = h
-            pv, hh = (list(rest) + [None, None])[:2]
-            rows.append((ts, int(t.timestamp()), qh, qd, pe, pv, hh))
+            pv, hh, pv_raw = (list(rest) + [None, None, None])[:3]
+            rows.append((ts, int(t.timestamp()), qh, qd, pe, pv, hh, pv if pv_raw is None else pv_raw))
         with self.lock:
             self.db.executemany(
-                "INSERT OR REPLACE INTO fc_hourly (issued, target, q_heat, q_dhw, p_el, pv, hh) "
-                "VALUES (?,?,?,?,?,?,?)", rows)
+                "INSERT OR REPLACE INTO fc_hourly (issued, target, q_heat, q_dhw, p_el, pv, hh, pv_raw) "
+                "VALUES (?,?,?,?,?,?,?,?)", rows)
             self.db.execute("DELETE FROM fc_hourly WHERE issued < ?", (ts - KEEP_DAYS * 86400,))
             self.db.commit()
 
@@ -51,6 +52,20 @@ class Store:
                 "WHERE target >= ? AND target < ? ORDER BY target, issued",
                 (int(t_from.timestamp()), int(t_to.timestamp())))
             return cur.fetchall()
+
+    def pv_raw_for(self, t_from: datetime, t_to: datetime, min_lead_s: int = 3600) -> dict[int, float]:
+        """Per target hour the uncorrected PV of the latest forecast issued at least ``min_lead_s``
+        before that hour (rows from before 0.5.0 have no pv_raw: their pv was uncorrected)."""
+        with self.lock:
+            cur = self.db.execute(
+                "SELECT target, COALESCE(pv_raw, pv) FROM fc_hourly "
+                "WHERE target >= ? AND target < ? AND issued <= target - ? "
+                "AND COALESCE(pv_raw, pv) IS NOT NULL ORDER BY target, issued",
+                (int(t_from.timestamp()), int(t_to.timestamp()), int(min_lead_s)))
+            out: dict[int, float] = {}
+            for target, v in cur.fetchall():
+                out[target] = v          # ordered by issued: the latest one wins
+            return out
 
     def save_params(self, params: dict, info: dict):
         with self.lock:

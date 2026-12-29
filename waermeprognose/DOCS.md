@@ -16,7 +16,7 @@ kalibriert sich nachts selbst und stellt das Ergebnis per REST-API bereit.
 | Vorlauf | höchster Sollwert aller **aktiven** Heizkreise (siehe unten) + `flow_offset_hp`; Warmwasser `flow_dhw` |
 | COP | `η · (T_VL + 273,15) / (T_VL − T_Quelle)`, `T_Quelle = T_außen + source_temp_offset`; η = `eta_frost` bei T_Quelle ≤ `frost_threshold` |
 | Strom | `Q / COP · power_correction`; Wärme oberhalb der Maximalleistung (Datenblatt) → Heizstab mit COP 1 |
-| PV | Aktion `helios_forecast.get_forecast` (15-min, W → kW, P10/P90) |
+| PV | Aktion `helios_forecast.get_forecast` (15-min, W → kW, P10/P90), tagsüber nachgeführt (siehe unten) |
 | Haushalt | Mittel (oder Median) der letzten 3 vollständigen Werktage bzw. Wochenendtage je Viertelstunde |
 | Netto | `net_kw = p_el_kw + household_kw − pv_kw` (> 0 Bedarf aus Netz/Batterie/BHKW, < 0 Überschuss) |
 
@@ -54,6 +54,24 @@ Stundenstatistik. Das Profil wird täglich neu gebildet.
   an der Mindestmodulation, eine Temperaturabhängigkeit war noch nicht messbar
 - Knick bei −3 °C mit 1,76 kW/K: **Annahme**, damit bei −10 °C die Auslegungslast von ~20 kW
   erreicht wird. Wird erst kalibriert, wenn Messdaten unterhalb des Knicks vorliegen.
+
+### PV-Nachführung (ab 0.5.0)
+
+Aus den abgeschlossenen Stunden von heute wird das Verhältnis gemessene PV (`entities.pv_power`)
+zu Prognose gebildet (Prognose ohne Nachführung, mindestens 1 h vor der Stunde erstellt). Die
+Hälfte der Abweichung (`pv.intraday_alpha` = 0,5) wird auf die restlichen Stunden von heute
+übertragen, begrenzt auf das 1/`intraday_cap`- bis `intraday_cap`-Fache (Standard 0,63–1,6).
+Solange heute weniger als `intraday_min_kwh` (0,8 kWh) erwartet waren, bleibt die Prognose
+unverändert; morgen und übermorgen werden nie verändert.
+
+Dieselbe Regel nutzt PROPENS HEMS. Liefert dieses Add-on die PV-Prognose an das HEMS, steht der
+Faktor im Attribut `pv_intraday` von `sensor.waermeprognose_zeitreihe`, und das HEMS korrigiert
+nicht ein zweites Mal. In `/api/v1/forecast` steht er unter `pv.intraday`.
+
+Rückrechnung 22.–29.12.2026 (Start 10, 11 und 12 Uhr): Fehler der Restmenge des Tages −43 %,
+stündlicher Fehler −23 %, in 3 von 27 Fällen schlechter. Die Plan/Ist-Tabelle mit ≈ 24 h Vorlauf
+zeigt die Wirkung nicht (die Prognose von gestern ist nicht nachgeführt); bei kurzem Vorlauf
+(`/api/v1/compare?lead_hours=2`) ist sie sichtbar.
 
 ## Nächtliche Kalibrierung
 

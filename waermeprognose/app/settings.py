@@ -81,6 +81,11 @@ class PvSettings:
     enabled: bool = True
     service: str = "helios_forecast.get_forecast"
     config_entry_id: str = ""
+    # intraday correction from the measured PV of today (same rule as in PROPENS HEMS)
+    intraday: bool = True
+    intraday_alpha: float = 0.5
+    intraday_cap: float = 1.6
+    intraday_min_kwh: float = 0.8
 
 
 @dataclass

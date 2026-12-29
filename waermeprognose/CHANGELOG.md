@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 – 2026-12-29
+
+- PV-Nachführung: Ab dem Vormittag wird die PV-Prognose für den Rest des heutigen Tages mit dem
+  gemessenen Ertrag korrigiert (halbe Abweichung, Faktor 0,63–1,6). Gleiche Regel wie in
+  PROPENS HEMS 0.4.20; Optionen `pv.intraday`, `intraday_alpha`, `intraday_cap`,
+  `intraday_min_kwh`.
+- Faktor im Ergebnis unter `pv.intraday` und als Attribut `pv_intraday` von
+  `sensor.waermeprognose_zeitreihe`.
+- Die Datenbank speichert zusätzlich die PV-Prognose vor der Nachführung (`pv_raw`, wird beim
+  Start automatisch ergänzt), damit der Faktor sich nicht selbst verstärkt.
+
 ## 0.4.0 – 2026-11-25
 
 - Neue Plan/Ist-Tabelle als HTML im Stil der Predbat-Plan-Karte: Sensor
